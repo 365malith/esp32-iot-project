@@ -1,0 +1,107 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>ESP32 Dashboard - HiveMQ</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: system-ui, -apple-system, Roboto, Arial; padding:20px; max-width:900px; margin:auto; }
+    .card{border:1px solid #ddd;padding:16px;border-radius:10px;margin-bottom:12px;}
+    .led-btn{padding:10px 14px;margin:6px;border-radius:8px;cursor:pointer;border:1px solid #ccc;}
+    .led-on{background:#ffd; font-weight:700;}
+    .led-off{background:#f6f6f6;}
+    .alert{color:#b71c1c;font-weight:700;}
+  </style>
+</head>
+<body>
+  <h1>ESP32 Dashboard</h1>
+
+  <div class="card">
+    <div>Distance: <span id="distance">—</span> cm</div>
+    <div id="autoIndicator" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <div style="margin-bottom:8px">LED Controls (manual):</div>
+    <div>
+      <button id="led1" class="led-btn led-off">LED 1</button>
+      <button id="led2" class="led-btn led-off">LED 2</button>
+      <button id="led3" class="led-btn led-off">LED 3</button>
+      <button id="led4" class="led-btn led-off">LED 4</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>Raw status: <span id="rawStatus">—</span></div>
+    <div>Alerts: <span id="rawAlert">—</span></div>
+  </div>
+
+<script>
+  // Connect WebSocket to same origin (served by Node server)
+  const wsProto = (location.protocol === 'https:') ? 'wss://' : 'ws://';
+  const wsUrl = wsProto + location.host;
+  const ws = new WebSocket(wsUrl);
+
+  const distanceEl = document.getElementById('distance');
+  const autoIndicator = document.getElementById('autoIndicator');
+  const rawStatus = document.getElementById('rawStatus');
+  const rawAlert = document.getElementById('rawAlert');
+
+  const ledButtons = [
+    document.getElementById('led1'),
+    document.getElementById('led2'),
+    document.getElementById('led3'),
+    document.getElementById('led4'),
+  ];
+
+  let lastStatus = {led1:0,led2:0,led3:0,led4:0};
+  let autoOn = false;
+
+  ws.addEventListener('open', () => console.log('WS connected'));
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'distance') {
+      const v = parseFloat(msg.value);
+      distanceEl.textContent = isNaN(v) ? '—' : v.toFixed(2);
+      if (!isNaN(v) && v <= 5.0) {
+        autoOn = true;
+        autoIndicator.innerHTML = '<span class="alert">AUTO BLINK ACTIVE (≤ 5 cm)</span>';
+      } else {
+        autoOn = false;
+        autoIndicator.innerHTML = '<span>Manual mode</span>';
+      }
+    } else if (msg.type === 'status') {
+      try { lastStatus = JSON.parse(msg.value); } catch(e){ lastStatus = {}; }
+      rawStatus.textContent = JSON.stringify(lastStatus);
+      updateLedButtons();
+    } else if (msg.type === 'alert') {
+      rawAlert.textContent = msg.value;
+    } else {
+      // ignore others
+    }
+  });
+
+  function updateLedButtons(){
+    for (let i=0;i<4;i++){
+      const key = 'led' + (i+1);
+      const on = lastStatus[key] === 1 || lastStatus[key] === true || lastStatus[key] === '1';
+      ledButtons[i].classList.toggle('led-on', on);
+      ledButtons[i].classList.toggle('led-off', !on);
+      ledButtons[i].textContent = 'LED ' + (i+1) + (on ? ' ON' : ' OFF');
+    }
+  }
+
+  for (let i=0;i<4;i++){
+    ledButtons[i].addEventListener('click', () => {
+      const key = 'led' + (i+1);
+      const newState = lastStatus[key] === 1 || lastStatus[key] === '1' ? 0 : 1;
+      ws.send(JSON.stringify({ type:'control', payload:{ led: i+1, state: newState } }));
+      // optimistic update (actual status will come from device)
+      lastStatus[key] = newState;
+      updateLedButtons();
+    });
+  }
+</script>
+</body>
+</html>
